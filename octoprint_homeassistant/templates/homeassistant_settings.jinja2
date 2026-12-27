@@ -34,22 +34,4 @@
             </div>
         </div>
     </div>
-    <h4>{{ _('Job preview and remote controls') }}</h4>
-    <div class="accordion-inner">
-        <label class="checkbox">
-            <input type="checkbox" data-bind="checked: settings.plugins.homeassistant.publish_preview">
-            {{ _('Publish the selected model thumbnail as a retained MQTT image') }}
-        </label>
-        <label class="checkbox">
-            <input type="checkbox" data-bind="checked: settings.plugins.homeassistant.extended_controls">
-            {{ _('Enable additional MQTT controls for homing, print start/restart, speed, flow and heating') }}
-        </label>
-        <p class="help-block">{{ _('Use a trusted broker with restricted publish access. Only enable remote start when you can supervise the printer. Set limits within your printer specifications. Zero disables that heater control.') }}</p>
-        <label>{{ _('Maximum tool temperature (°C)') }}
-            <input type="number" min="0" max="350" step="1" data-bind="value: settings.plugins.homeassistant.tool_limit">
-        </label>
-        <label>{{ _('Maximum bed temperature (°C)') }}
-            <input type="number" min="0" max="150" step="1" data-bind="value: settings.plugins.homeassistant.bed_limit">
-        </label>
-    </div>
 </form>
