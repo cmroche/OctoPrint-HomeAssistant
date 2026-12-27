@@ -12,7 +12,13 @@ from octoprint.events import Events
 from octoprint.settings import settings
 from octoprint.util import RepeatedTimer
 
+from .extended import ExtendedDiscovery
+
 SETTINGS_DEFAULTS = dict(
+    extended_controls=False,
+    publish_preview=False,
+    tool_limit=0,
+    bed_limit=0,
     unique_id=None,
     node_id=None,
     discovery_topic="homeassistant",
@@ -43,6 +49,7 @@ class HomeassistantPlugin(
     octoprint.plugin.WizardPlugin,
 ):
     def __init__(self):
+        self.extended = ExtendedDiscovery(self)
         self._logger = logging.getLogger(__name__)
         self.mqtt_publish = None
         self.mqtt_publish_with_timestamp = None
@@ -78,6 +85,7 @@ class HomeassistantPlugin(
         self._generate_device_registration()
         self._generate_device_controls(subscribe=True)
         self._generate_connection_status()
+        self._generate_printer_status()
 
     ##~~ TemplatePlugin mixin
 
@@ -220,6 +228,7 @@ class HomeassistantPlugin(
         if message == "connected":
             self._generate_device_registration()
             self._generate_device_controls(subscribe=False)
+            self._generate_printer_status()
 
     def _generate_topic(self, topic_type, topic, full=False):
         self._logger.debug("Generating topic for " + topic_type + ", " + topic)
@@ -257,6 +266,8 @@ class HomeassistantPlugin(
         _config_device = self._generate_device_config(
             _node_id, _node_name, _device_manufacturer, _device_model
         )
+
+        self.extended.register(_config_device)
 
         ##~~ Configure Connected Sensor
         self._generate_sensor(
@@ -647,6 +658,7 @@ class HomeassistantPlugin(
     def _generate_printer_status(self):
 
         data = self._printer.get_current_data()
+        self.extended.update(data)
         try:
             data["progress"]["printTimeLeftFormatted"] = str(
                 datetime.timedelta(seconds=int(data["progress"]["printTimeLeft"]))
@@ -1096,6 +1108,11 @@ class HomeassistantPlugin(
                 Events.Z_CHANGE,
             ),
         )
+
+        if event == Events.PRINT_STARTED:
+            self.extended.started = datetime.datetime.utcnow().isoformat() + "Z"
+        elif event in (Events.FILE_SELECTED, Events.FILE_DESELECTED):
+            self.extended.selection_changed()
 
         # Printer connectivity status events
         if event in events["comm"]:

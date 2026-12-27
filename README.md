@@ -26,6 +26,51 @@ You will also need the [OctoPrint-MQTT plugin](https://github.com/OctoPrint/Octo
 - Current Z height
 - Formatted print time, and print time remaining
 
+## Job details and optional controls
+
+Discovery adds the selected file path, file size in bytes, print start time,
+printer error flag, estimated filament length across tools and layer height.
+These use the existing printing status topic. The start time comes from the
+print-start event and resets on file selection. It is unknown if the plugin
+missed that event. Filament and layer height require metadata from OctoPrint
+or a slicer plugin. The layer height fields checked are `analysis.layerHeight`,
+`layer_height` and `slicer_settings.layer_height`.
+
+In **Settings → HomeAssistant**, two features are off by default.
+
+- **Model preview** publishes the selected local file's thumbnail to
+  `octoPrint/hass/preview` as a retained image. This requires an OctoPrint
+  file manager with `read_thumbnail` and a PNG, JPEG or WebP preview up to
+  1 MiB. The image entity appears after the first valid preview. Selecting a
+  file without a preview clears the retained image and marks it unavailable.
+  Anyone with read access to that topic can see the model.
+- **Additional controls** creates buttons for homing X, Y, Z or XYZ, starting
+  a selected file and restarting a paused job from the beginning. Check the
+  build plate and supervise the printer before using these controls.
+  Speed (10–150%) and flow (50–150%) apply during printing. These two number
+  entities show the last requested value without firmware feedback.
+
+To add heater controls, enable the additional controls and set a maximum
+temperature within the printer and material specifications for each heater
+type. The default limit of zero disables the corresponding control.
+Tool controls follow the profile's extruder count. The bed control requires a
+heated bed. Enable MQTT temperature publishing for setpoint feedback.
+
+Restrict write access to your printer's MQTT topics to trusted clients.
+The new controls ignore retained deliveries. Never retain commands. Existing
+raw G-code and motion topics remain independent of these settings.
+With the default MQTT prefix, the new topics are under `octoPrint/hassControl/`.
+
+| Suffix | Payload |
+| --- | --- |
+| `home_x`, `home_y`, `home_z`, `home_xyz` | `PRESS` when idle |
+| `start` | `PRESS` when ready with a file selected |
+| `restart_job` | `PRESS` only while paused |
+| `tool0`, `tool1`, …, `bed` | Whole degrees Celsius, zero turns the heater off |
+| `feed`, `flow` | Whole percentage |
+
+Run the mocked tests with `python3 -m unittest discover -s tests`.
+
 ## Multiple Instances
 
 It is possible to use this plugin with multiple instances, but the instance and HA configurations must be carefully setup to work correctly.
