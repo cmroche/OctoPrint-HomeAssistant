@@ -355,6 +355,20 @@ class HomeassistantPlugin(
             },
         )
 
+        ##~~ Configure Print File Size
+        self._generate_sensor(
+            topic=_discovery_topic + "/sensor/" + _node_id + "_PRINTING_FS/config",
+            values={
+                "name": "Print file size",
+                "uniq_id": _node_id + "_PRINTING_FS",
+                "stat_t": "~" + self._generate_topic("hassTopic", "printing"),
+                "val_tpl": "{{value_json.job.file.size | default(none)}}",
+                "dev_cla": "data_size",
+                "unit_of_meas": "B",
+                "device": _config_device,
+            },
+        )
+
         ##~~ Configure Print Time
         self._generate_sensor(
             topic=_discovery_topic + "/sensor/" + _node_id + "_PRINTING_T/config",
