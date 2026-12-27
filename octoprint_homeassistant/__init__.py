@@ -288,10 +288,10 @@ class HomeassistantPlugin(
 
         ##~~ Configure Printer Error Sensor
         self._generate_sensor(
-            topic=_discovery_topic + "/binary_sensor/" + _node_id + "_EXT_ERROR/config",
+            topic=_discovery_topic + "/binary_sensor/" + _node_id + "_ERROR/config",
             values={
                 "name": "Printer error",
-                "uniq_id": _node_id + "_EXT_ERROR",
+                "uniq_id": _node_id + "_ERROR",
                 "stat_t": "~" + self._generate_topic("hassTopic", "printing"),
                 "dev_cla": "problem",
                 "pl_on": "True",
