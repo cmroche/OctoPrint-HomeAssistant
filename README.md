@@ -23,6 +23,8 @@ You will also need the [OctoPrint-MQTT plugin](https://github.com/OctoPrint/Octo
 ### Benefit from more sensors
 
 - Reliable printer status, and is printing sensors.
+- Printer error detection for alerts and automations.
+- Selected print file size in bytes.
 - Current Z height
 - Formatted print time, and print time remaining
 
