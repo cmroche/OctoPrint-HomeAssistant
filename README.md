@@ -28,6 +28,12 @@ You will also need the [OctoPrint-MQTT plugin](https://github.com/OctoPrint/Octo
 - Current Z height
 - Formatted print time, and print time remaining
 
+### Temperature controls
+
+Set a maximum tool or bed temperature in the plugin settings to enable MQTT number entities for that heater type. Both limits default to zero (disabled). Choose limits appropriate for your hardware and restrict MQTT publish access to trusted clients.
+
+Enable temperature publishing in OctoPrint-MQTT for target feedback. Entering 0 °C in Home Assistant turns the heater off. Commands use whole degrees Celsius and must not be retained.
+
 ## Multiple Instances
 
 It is possible to use this plugin with multiple instances, but the instance and HA configurations must be carefully setup to work correctly.

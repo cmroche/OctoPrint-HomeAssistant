@@ -34,4 +34,14 @@
             </div>
         </div>
     </div>
+    <h4>{{ _('Temperature controls') }}</h4>
+    <div class="accordion-inner">
+        <p>{{ _('Set limits within your printer specifications. Zero disables the corresponding MQTT control.') }}</p>
+        <label>{{ _('Maximum tool temperature (°C)') }}
+            <input type="number" min="0" max="350" step="1" data-bind="value: settings.plugins.homeassistant.tool_limit">
+        </label>
+        <label>{{ _('Maximum bed temperature (°C)') }}
+            <input type="number" min="0" max="150" step="1" data-bind="value: settings.plugins.homeassistant.bed_limit">
+        </label>
+    </div>
 </form>
