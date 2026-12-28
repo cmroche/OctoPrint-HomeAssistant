@@ -36,7 +36,8 @@
     </div>
     <h4>{{ _('Temperature controls') }}</h4>
     <div class="accordion-inner">
-        <p>{{ _('Set limits within your printer specifications. Zero disables the corresponding MQTT control.') }}</p>
+        <p>{{ _('To enable each MQTT control, set its maximum temperature to a value greater than 0 °C within your printer specifications. A maximum of 0 °C (the default) disables that control.') }}</p>
+        <p>{{ _('In Home Assistant, a target of 0 °C turns the heater off while keeping the control available.') }}</p>
         <label>{{ _('Maximum tool temperature (°C)') }}
             <input type="number" min="0" max="350" step="1" data-bind="value: settings.plugins.homeassistant.tool_limit">
         </label>
