@@ -171,6 +171,10 @@ Remember to change `octoPrint/` in the examples below to the correct base topic 
 
 #### Homing a printer from Lovelace
 
+Home Assistant automatically discovers four buttons: **Home X**, **Home Y**, **Home Z** and **Home XYZ**.
+Homing is available only when the printer is ready and no print is running or paused.
+The buttons use the same MQTT topic as the manual example below. Retained messages replayed on subscription are ignored.
+
 ```yaml
 type: entity-button
 name: Home all axes
