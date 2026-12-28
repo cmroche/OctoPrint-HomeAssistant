@@ -30,7 +30,7 @@ You will also need the [OctoPrint-MQTT plugin](https://github.com/OctoPrint/Octo
 
 ### Model preview
 
-Enable **Publish the selected model preview** in the plugin settings to discover an MQTT image when you select a local file with a thumbnail. This requires OctoPrint's `read_thumbnail` API and a PNG, JPEG or WebP preview up to 1 MiB. The broker retains the image until the selection changes or you disable the option. Anyone with read access to the topic can see it.
+Enable **Publish the selected model preview** in the plugin settings to discover an MQTT image when you select a local file with a thumbnail. This requires OctoPrint's `read_thumbnail` API and a PNG, JPEG or WebP preview up to 1 MiB. The broker keeps the last image after deselection or disabling previews. The `preview_enabled` topic reports the setting (`True` or `False`). A new print replaces the image or clears it if previews are disabled or no usable thumbnail is available. Anyone with read access to the topic can see it.
 
 ## Multiple Instances
 
