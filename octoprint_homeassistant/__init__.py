@@ -885,7 +885,9 @@ class HomeassistantPlugin(
         tool = self._settings.get_int(["tool_limit"])
         bed = self._settings.get_int(["bed_limit"])
         if tool and 0 < tool <= 350:
-            for index in range(profile["extruder"]["count"]):
+            extruder = profile["extruder"]
+            count = 1 if extruder.get("sharedNozzle", False) else extruder["count"]
+            for index in range(count):
                 limits["tool" + str(index)] = tool
         if bed and 0 < bed <= 150 and profile.get("heatedBed"):
             limits["bed"] = bed
@@ -905,7 +907,7 @@ class HomeassistantPlugin(
             target = float(message)
         except (TypeError, ValueError, OverflowError):
             return
-        if limit and target.is_integer() and 0 <= target <= limit:
+        if limit and 0 <= target <= limit:
             self._printer.set_temperature(heater, int(target))
 
     def _generate_device_controls(self, subscribe=False):
