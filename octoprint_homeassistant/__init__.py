@@ -5,6 +5,7 @@ import datetime
 import json
 import logging
 import re
+from threading import RLock
 from contextlib import closing
 
 import psutil
@@ -46,6 +47,8 @@ class HomeassistantPlugin(
 ):
     def __init__(self):
         self._logger = logging.getLogger(__name__)
+        self._preview_lock = RLock()
+        self._preview_cleanup_pending = False
         self._preview_device = None
         self.mqtt_publish = None
         self.mqtt_publish_with_timestamp = None
@@ -59,6 +62,8 @@ class HomeassistantPlugin(
 
     def handle_constant_timer(self):
         self._generate_status()
+        if self._preview_cleanup_pending:
+            self._clear_preview()
 
     ##~~ SettingsPlugin
 
@@ -261,16 +266,14 @@ class HomeassistantPlugin(
             _node_id, _node_name, _device_manufacturer, _device_model
         )
 
-        if self._settings.get_boolean(["publish_preview"]):
-            self._preview_device = _config_device
-            self._publish_preview(self._printer.get_current_job().get("file"))
-        elif self._preview_device:
-            self._publish_preview(None)
-            self._preview_device = None
-            self.mqtt_publish(
-                _discovery_topic + "/image/" + _node_id + "_PREVIEW/config",
-                "", retained=True,
-            )
+        with self._preview_lock:
+            if self._settings.get_boolean(["publish_preview"]):
+                self._preview_cleanup_pending = False
+                self._preview_device = _config_device
+                self._publish_preview(self._printer.get_current_job().get("file"))
+            else:
+                self._preview_device = None
+                self._clear_preview()
 
         ##~~ Configure Connected Sensor
         self._generate_sensor(
@@ -633,10 +636,31 @@ class HomeassistantPlugin(
             },
         )
 
-    def _publish_preview(self, selected):
-        if not self._preview_device:
-            return
+    def _clear_preview(self):
+        with self._preview_lock:
+            if self._settings.get_boolean(["publish_preview"]):
+                return
+            prefix = self._settings.get(["discovery_topic"])
+            uid = self._settings.get(["node_id"]) + "_PREVIEW"
+            self._preview_cleanup_pending = not all([
+                self.mqtt_publish(
+                    self._generate_topic("hassTopic", "preview_available", full=True),
+                    "offline", retained=True,
+                ),
+                self.mqtt_publish(
+                    self._generate_topic("hassTopic", "preview", full=True),
+                    b"", retained=True, raw_data=True,
+                ),
+                self.mqtt_publish(prefix + "/image/" + uid + "/config", "", retained=True),
+            ])
 
+    def _publish_preview(self, selected):
+        with self._preview_lock:
+            if not self._preview_device or not self._settings.get_boolean(["publish_preview"]):
+                return
+            self._publish_selected_preview(selected)
+
+    def _publish_selected_preview(self, selected):
         image = self._generate_topic("hassTopic", "preview", full=True)
         status = self._generate_topic("hassTopic", "preview_available", full=True)
         self.mqtt_publish(status, "offline", retained=True)
