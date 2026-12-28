@@ -845,12 +845,21 @@ class HomeassistantPlugin(
           self._logger.error("Unable to run connect command: " + str(e))
 
     def _on_home(self, topic, message, retained=None, qos=None, *args, **kwargs):
+        if (
+            retained
+            or not self._printer.is_ready()
+            or self._printer.is_printing()
+            or self._printer.is_paused()
+        ):
+            return
+
         self._logger.debug("Homing printer: " + str(message))
         if message:
             try:
                 home_payload = json.loads(message)
                 axes = set(home_payload) & set(["x", "y", "z", "e"])
-                self._printer.home(list(axes))
+                if axes:
+                    self._printer.home(sorted(axes))
             except Exception as e:
                 self._logger.error("Unable to run home command: " + str(e))
 
@@ -929,6 +938,37 @@ class HomeassistantPlugin(
                 "ic": "mdi:alert-octagon",
             },
         )
+
+        # Home individual axes or all three
+        if subscribe:
+            self.mqtt_subscribe(
+                self._generate_topic("controlTopic", "home", full=True), self._on_home
+            )
+
+        for axes in ("x", "y", "z", "xyz"):
+            unique_id = _node_id + "_HOME_" + axes.upper()
+            self._generate_sensor(
+                topic=_discovery_topic + "/button/" + unique_id + "/config",
+                values={
+                    "name": "Home " + axes.upper(),
+                    "uniq_id": unique_id,
+                    "cmd_t": "~" + self._generate_topic("controlTopic", "home"),
+                    "pl_prs": json.dumps(list(axes)),
+                    "avty_mode": "all",
+                    "avty": [
+                        {
+                            "t": "~" + self._generate_topic("hassTopic", "printing"),
+                            "val_tpl": (
+                                "{% set flags = value_json.state.flags %}"
+                                "{{ 'online' if flags.ready and not flags.printing "
+                                "and not flags.paused else 'offline' }}"
+                            ),
+                        },
+                    ],
+                    "device": _config_device,
+                    "ic": "mdi:axis-arrow",
+                },
+            )
 
         # Cancel print
         if subscribe:
@@ -1089,9 +1129,6 @@ class HomeassistantPlugin(
             )
             self.mqtt_subscribe(
                 self._generate_topic("controlTopic", "connect", full=True), self._on_connect_printer
-            )
-            self.mqtt_subscribe(
-                self._generate_topic("controlTopic", "home", full=True), self._on_home
             )
             self.mqtt_subscribe(
                 self._generate_topic("controlTopic", "commands", full=True),
