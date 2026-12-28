@@ -17,6 +17,10 @@
             </span>
         </div>
     </div>
+    <label class="checkbox">
+        <input type="checkbox" data-bind="checked: settings.plugins.homeassistant.publish_preview">
+        {{ _('Publish the selected model preview as a retained MQTT image') }}
+    </label>
     <h4>Device settings</h4>
     <div class="accordion-inner">
         <div class="control-group">

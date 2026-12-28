@@ -28,6 +28,10 @@ You will also need the [OctoPrint-MQTT plugin](https://github.com/OctoPrint/Octo
 - Current Z height
 - Formatted print time, and print time remaining
 
+### Model preview
+
+Enable **Publish the selected model preview** in the plugin settings to discover an MQTT image when you select a local file with a thumbnail. This requires OctoPrint's `read_thumbnail` API and a PNG, JPEG or WebP preview up to 1 MiB. The broker retains the image until the selection changes or you disable the option. Anyone with read access to the topic can see it.
+
 ## Multiple Instances
 
 It is possible to use this plugin with multiple instances, but the instance and HA configurations must be carefully setup to work correctly.
