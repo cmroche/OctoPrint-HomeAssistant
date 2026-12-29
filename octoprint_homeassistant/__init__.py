@@ -187,9 +187,6 @@ class HomeassistantPlugin(
             if not self.snapshot_path:
                 self.snapshot_enabled = False
 
-        if not self.update_timer:
-            self.update_timer = RepeatedTimer(60, self.handle_timer, None, None, False)
-
         if not self.constant_timer:
             self.constant_timer = RepeatedTimer(
                 30, self.handle_constant_timer, None, None, False
@@ -1386,32 +1383,34 @@ class HomeassistantPlugin(
             self._generate_printer_status()
 
         if event == Events.PRINT_STARTED:
-            if self.update_timer:
+            if self.constant_timer is not None:
                 self.mqtt_publish(
                     self._generate_topic("hassTopic", "is_printing", full=True),
                     "True",
                     allow_queueing=True,
                 )
 
-                try:
-                    self.update_timer.start()
-                except RuntimeError:
-                    # May already be running, it's ok
-                    pass
+                if self.update_timer is None:
+                    # RepeatedTimer threads can only be started once.
+                    timer = RepeatedTimer(60, self.handle_timer)
+                    try:
+                        timer.start()
+                    except RuntimeError:
+                        self._logger.exception("Could not start print status timer")
+                    else:
+                        self.update_timer = timer
 
         elif event in (Events.PRINT_DONE, Events.PRINT_FAILED, Events.PRINT_CANCELLED):
-            if self.update_timer:
+            if self.constant_timer is not None:
                 self.mqtt_publish(
                     self._generate_topic("hassTopic", "is_printing", full=True),
                     "False",
                     allow_queueing=True,
                 )
 
-                try:
+                if self.update_timer is not None:
                     self.update_timer.cancel()
-                except RuntimeError:
-                    # May already be stopped, it's ok
-                    pass
+                    self.update_timer = None
 
         if event == Events.PRINT_PAUSED:
             self.mqtt_publish(
