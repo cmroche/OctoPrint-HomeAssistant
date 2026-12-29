@@ -66,6 +66,8 @@ class HomeassistantPlugin(
 
     def handle_constant_timer(self):
         self._generate_status()
+        # Subscribers may attach after the first non-retained state message.
+        self._refresh_unretained_printer_status(periodic=True)
 
     ##~~ SettingsPlugin
 
@@ -88,6 +90,7 @@ class HomeassistantPlugin(
         self._generate_device_registration()
         self._generate_device_controls(subscribe=True)
         self._generate_connection_status()
+        self._refresh_unretained_printer_status()
 
     ##~~ TemplatePlugin mixin
 
@@ -238,6 +241,7 @@ class HomeassistantPlugin(
         if message == "connected":
             self._generate_device_registration()
             self._generate_device_controls(subscribe=False)
+            self._refresh_unretained_printer_status()
 
     def _generate_topic(self, topic_type, topic, full=False):
         self._logger.debug("Generating topic for " + topic_type + ", " + topic)
@@ -744,7 +748,18 @@ class HomeassistantPlugin(
                 allow_queueing=True,
             )
 
-    def _generate_printer_status(self):
+    def _refresh_unretained_printer_status(self, periodic=False):
+        # OctoPrint-MQTT defaults to retention when the setting is absent.
+        retain = self._settings.global_get_boolean(["plugins", "mqtt", "broker", "retain"])
+        if retain is not False:
+            return
+        if periodic and (self._printer.is_printing() or self._printer.is_paused()):
+            return  # The print timer already covers active jobs.
+
+        # Don't accumulate stale idle snapshots while the broker is offline.
+        self._generate_printer_status(allow_queueing=not periodic)
+
+    def _generate_printer_status(self, allow_queueing=True):
 
         data = self._printer.get_current_data()
         try:
@@ -770,7 +785,7 @@ class HomeassistantPlugin(
             self.mqtt_publish_with_timestamp(
                 self._generate_topic("hassTopic", "printing", full=True),
                 data,
-                allow_queueing=True,
+                allow_queueing=allow_queueing,
             )
 
     def _generate_connection_status(self):
