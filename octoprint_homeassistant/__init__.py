@@ -935,22 +935,43 @@ class HomeassistantPlugin(
         if previous_topic == topic:
             return
 
-        if self.mqtt_unsubscribe is not None:
-            if previous_topic is not None:
+        if previous_topic is not None:
+            del self._active_control_topics[callback]
+            if self.mqtt_unsubscribe is not None:
                 self.mqtt_unsubscribe(callback, previous_topic)
-            self.mqtt_subscribe(topic, callback)
+
+        if self.mqtt_unsubscribe is not None:
+            try:
+                self.mqtt_subscribe(topic, callback)
+            except Exception:
+                # OctoPrint-MQTT registers the callback before Paho validates the topic.
+                try:
+                    self.mqtt_unsubscribe(callback, topic)
+                except Exception:
+                    self._logger.exception(
+                        "Failed to clean up MQTT subscription for %s", topic
+                    )
+                raise
         elif (topic, callback) not in self._persistent_subscriptions:
-            # Without unsubscribe, keep one callback per topic and ignore stale commands.
+            # A partially registered callback must stay inactive even after a retry.
+            registered = False
+
             def on_message(received_topic, *args, **kwargs):
-                if received_topic == self._active_control_topics.get(callback):
+                if registered and self._active_control_topics.get(callback) == received_topic:
                     return callback(received_topic, *args, **kwargs)
 
             self.mqtt_subscribe(topic, on_message)
+            registered = True
             self._persistent_subscriptions.add((topic, callback))
 
         self._active_control_topics[callback] = topic
 
     def _generate_device_controls(self, subscribe=False):
+        # Command topics must be publishable. A bad filter in OctoPrint-MQTT's
+        # subscription list can prevent all controls from reconnecting.
+        prefix = self._generate_topic("controlTopic", "", full=True)
+        if "+" in prefix or "#" in prefix:
+            raise ValueError("MQTT control topics cannot contain wildcards")
 
         _discovery_topic = self._settings.get(["discovery_topic"])
 
