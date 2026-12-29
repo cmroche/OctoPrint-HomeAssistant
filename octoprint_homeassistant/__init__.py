@@ -51,7 +51,10 @@ class HomeassistantPlugin(
         self._preview_device = None
         self.mqtt_publish = None
         self.mqtt_publish_with_timestamp = None
-        self.mqtt_subcribe = None
+        self.mqtt_subscribe = None
+        self.mqtt_unsubscribe = None
+        self._active_control_topics = {}
+        self._persistent_subscriptions = set()
         self._temperature_topics = set()
         self._temperature_configs = set()
         self.update_timer = None
@@ -104,7 +107,11 @@ class HomeassistantPlugin(
             settings().save()
 
         helpers = self._plugin_manager.get_helpers(
-            "mqtt", "mqtt_publish", "mqtt_publish_with_timestamp", "mqtt_subscribe"
+            "mqtt",
+            "mqtt_publish",
+            "mqtt_publish_with_timestamp",
+            "mqtt_subscribe",
+            "mqtt_unsubscribe",
         )
         if helpers:
             if "mqtt_publish_with_timestamp" in helpers:
@@ -124,6 +131,10 @@ class HomeassistantPlugin(
                     self._generate_topic("lwTopic", "", full=True),
                     self._on_mqtt_message,
                 )
+
+            if "mqtt_unsubscribe" in helpers:
+                self._logger.debug("Setup unsubscribe helper")
+                self.mqtt_unsubscribe = helpers["mqtt_unsubscribe"]
 
         # PSUControl helpers
         psu_helpers = self._plugin_manager.get_helpers(
@@ -975,7 +986,48 @@ class HomeassistantPlugin(
         if limit and 0 <= target <= limit:
             self._printer.set_temperature(heater, int(target))
 
+    def _subscribe_control_topic(self, topic, callback):
+        previous_topic = self._active_control_topics.get(callback)
+        if previous_topic == topic:
+            return
+
+        if previous_topic is not None:
+            del self._active_control_topics[callback]
+            if self.mqtt_unsubscribe is not None:
+                self.mqtt_unsubscribe(callback, previous_topic)
+
+        if self.mqtt_unsubscribe is not None:
+            try:
+                self.mqtt_subscribe(topic, callback)
+            except Exception:
+                # OctoPrint-MQTT registers the callback before Paho validates the topic.
+                try:
+                    self.mqtt_unsubscribe(callback, topic)
+                except Exception:
+                    self._logger.exception(
+                        "Failed to clean up MQTT subscription for %s", topic
+                    )
+                raise
+        elif (topic, callback) not in self._persistent_subscriptions:
+            # A partially registered callback must stay inactive even after a retry.
+            registered = False
+
+            def on_message(received_topic, *args, **kwargs):
+                if registered and self._active_control_topics.get(callback) == received_topic:
+                    return callback(received_topic, *args, **kwargs)
+
+            self.mqtt_subscribe(topic, on_message)
+            registered = True
+            self._persistent_subscriptions.add((topic, callback))
+
+        self._active_control_topics[callback] = topic
+
     def _generate_device_controls(self, subscribe=False):
+        # Command topics must be publishable. A bad filter in OctoPrint-MQTT's
+        # subscription list can prevent all controls from reconnecting.
+        prefix = self._generate_topic("controlTopic", "", full=True)
+        if "+" in prefix or "#" in prefix:
+            raise ValueError("MQTT control topics cannot contain wildcards")
 
         _discovery_topic = self._settings.get(["discovery_topic"])
 
@@ -1032,7 +1084,7 @@ class HomeassistantPlugin(
 
         # Connect printer
         if subscribe:
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "connect", full=True),
                 self._on_connect_printer,
             )
@@ -1055,7 +1107,7 @@ class HomeassistantPlugin(
 
         # Emergency stop
         if subscribe:
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "stop", full=True),
                 self._on_emergency_stop,
             )
@@ -1073,7 +1125,7 @@ class HomeassistantPlugin(
 
         # Home individual axes or all three
         if subscribe:
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "home", full=True), self._on_home
             )
 
@@ -1104,7 +1156,7 @@ class HomeassistantPlugin(
 
         # Cancel print
         if subscribe:
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "cancel", full=True),
                 self._on_cancel_print,
             )
@@ -1129,7 +1181,7 @@ class HomeassistantPlugin(
 
         # Pause / resume print
         if subscribe:
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "pause", full=True),
                 self._on_pause_print,
             )
@@ -1157,15 +1209,15 @@ class HomeassistantPlugin(
 
         # Shutdown, Reboot and Restart OctoPrint
         if subscribe:
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "shutdown", full=True),
                 self._on_shutdown_system,
             )
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "reboot", full=True),
                 self._on_restart_system,
             )
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "restart", full=True),
                 self._on_restart_server,
             )
@@ -1206,7 +1258,7 @@ class HomeassistantPlugin(
         # PSUControl
         if self.psucontrol_enabled:
             if subscribe:
-                self.mqtt_subscribe(
+                self._subscribe_control_topic(
                     self._generate_topic("controlTopic", "psu", full=True),
                     self._on_psu,
                 )
@@ -1228,7 +1280,7 @@ class HomeassistantPlugin(
         # Camera output
         if self.snapshot_enabled:
             if subscribe:
-                self.mqtt_subscribe(
+                self._subscribe_control_topic(
                     self._generate_topic("controlTopic", "camera_snapshot", full=True),
                     self._on_camera,
                 )
@@ -1256,13 +1308,10 @@ class HomeassistantPlugin(
         # Command topics that don't have a suitable sensor configuration. These can be used
         # through the MQTT.publish service call though.
         if subscribe:
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "jog", full=True), self._on_jog
             )
-            self.mqtt_subscribe(
-                self._generate_topic("controlTopic", "connect", full=True), self._on_connect_printer
-            )
-            self.mqtt_subscribe(
+            self._subscribe_control_topic(
                 self._generate_topic("controlTopic", "commands", full=True),
                 self._on_command,
             )
