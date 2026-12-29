@@ -5,6 +5,7 @@ import datetime
 import json
 import logging
 import re
+from contextlib import closing
 
 import psutil
 import octoprint.plugin
@@ -13,6 +14,7 @@ from octoprint.settings import settings
 from octoprint.util import RepeatedTimer
 
 SETTINGS_DEFAULTS = dict(
+    publish_preview=False,
     tool_limit=0,
     bed_limit=0,
     unique_id=None,
@@ -46,6 +48,7 @@ class HomeassistantPlugin(
 ):
     def __init__(self):
         self._logger = logging.getLogger(__name__)
+        self._preview_device = None
         self.mqtt_publish = None
         self.mqtt_publish_with_timestamp = None
         self.mqtt_subcribe = None
@@ -261,6 +264,15 @@ class HomeassistantPlugin(
         _config_device = self._generate_device_config(
             _node_id, _node_name, _device_manufacturer, _device_model
         )
+
+        enabled = self._settings.get_boolean(["publish_preview"])
+        self._preview_device = _config_device
+        self.mqtt_publish(
+            self._generate_topic("hassTopic", "preview_enabled", full=True),
+            "True" if enabled else "False", retained=True, allow_queueing=True,
+        )
+        if enabled:
+            self._publish_preview(self._printer.get_current_job().get("file"))
 
         ##~~ Configure Connected Sensor
         self._generate_sensor(
@@ -622,6 +634,50 @@ class HomeassistantPlugin(
                 "ic": "mdi:radiator",
             },
         )
+
+    def _publish_preview(self, selected):
+        if not self._preview_device or not self._settings.get_boolean(["publish_preview"]):
+            return
+        if not selected or selected.get("origin") != "local" or not selected.get("path"):
+            return
+
+        if not hasattr(self._file_manager, "read_thumbnail"):
+            return
+        try:
+            thumbnail = self._file_manager.read_thumbnail("local", selected["path"])
+            if not thumbnail:
+                return
+            meta, stream = thumbnail
+            with closing(stream):
+                if meta.mime not in ("image/png", "image/jpeg", "image/webp"):
+                    return
+                limit = 1024 * 1024
+                content = stream.read(limit + 1)
+            if not content or len(content) > limit:
+                return
+        except Exception:
+            self._logger.exception("Could not read the selected file's thumbnail")
+            return
+
+        image = self._generate_topic("hassTopic", "preview", full=True)
+        status = self._generate_topic("hassTopic", "preview_available", full=True)
+        prefix = self._settings.get(["discovery_topic"])
+        uid = self._settings.get(["node_id"]) + "_PREVIEW"
+        self._generate_sensor(
+            topic=prefix + "/image/" + uid + "/config",
+            values={
+                "name": "Model preview",
+                "uniq_id": uid,
+                "image_topic": image,
+                "content_type": meta.mime,
+                "avty": [{"t": status}],
+                "avty_mode": "all",
+                "device": self._preview_device,
+            },
+        )
+        self.mqtt_publish(image, content, retained=True, raw_data=True)
+        self.mqtt_publish(status, "online", retained=True)
+        return True
 
     def _generate_sensor(self, topic, values):
         payload={}
@@ -1238,6 +1294,19 @@ class HomeassistantPlugin(
                 Events.Z_CHANGE,
             ),
         )
+
+        if event == Events.FILE_SELECTED:
+            self._publish_preview(payload)
+        elif event == Events.PRINT_STARTED and not self._publish_preview(payload):
+            # A new job without a preview supersedes the previous image.
+            self.mqtt_publish(
+                self._generate_topic("hassTopic", "preview_available", full=True),
+                "offline", retained=True,
+            )
+            self.mqtt_publish(
+                self._generate_topic("hassTopic", "preview", full=True),
+                b"", retained=True, raw_data=True,
+            )
 
         # Printer connectivity status events
         if event in events["comm"]:

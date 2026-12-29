@@ -28,6 +28,10 @@ You will also need the [OctoPrint-MQTT plugin](https://github.com/OctoPrint/Octo
 - Current Z height
 - Formatted print time, and print time remaining
 
+### Model preview
+
+Enable **Publish the selected model preview** in the plugin settings to discover an MQTT image when you select a local file with a thumbnail. This requires OctoPrint's `read_thumbnail` API and a PNG, JPEG or WebP preview up to 1 MiB. The broker keeps the last image after deselection or disabling previews. The `preview_enabled` topic reports the setting (`True` or `False`). A new print replaces the image or clears it if previews are disabled or no usable thumbnail is available. Anyone with read access to the topic can see it.
+
 ### Temperature controls
 
 To enable MQTT control for the tools or the heated bed, set the corresponding maximum temperature to **greater than 0 °C** in the plugin settings. A maximum of 0 °C (the default) disables that control. Choose limits appropriate for your hardware and restrict MQTT publish access to trusted clients.
