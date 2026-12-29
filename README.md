@@ -32,6 +32,12 @@ You will also need the [OctoPrint-MQTT plugin](https://github.com/OctoPrint/Octo
 
 Enable **Publish the selected model preview** in the plugin settings to discover an MQTT image when you select a local file with a thumbnail. This requires OctoPrint's `read_thumbnail` API and a PNG, JPEG or WebP preview up to 1 MiB. The broker keeps the last image after deselection or disabling previews. The `preview_enabled` topic reports the setting (`True` or `False`). A new print replaces the image or clears it if previews are disabled or no usable thumbnail is available. Anyone with read access to the topic can see it.
 
+### Temperature controls
+
+To enable MQTT control for the tools or the heated bed, set the corresponding maximum temperature to **greater than 0 °C** in the plugin settings. A maximum of 0 °C (the default) disables that control. Choose limits appropriate for your hardware and restrict MQTT publish access to trusted clients.
+
+Enable temperature publishing in OctoPrint-MQTT for target feedback. Setting the target temperature to 0 °C in Home Assistant turns the heater off while keeping the control available. Commands use whole degrees Celsius and must not be retained.
+
 ## Multiple Instances
 
 It is possible to use this plugin with multiple instances, but the instance and HA configurations must be carefully setup to work correctly.
@@ -174,6 +180,10 @@ There are services enabling homing, jogging, and sending extra GCODE commands di
 Remember to change `octoPrint/` in the examples below to the correct base topic configured in the **OctoPrint-MQTT** plugin.
 
 #### Homing a printer from Lovelace
+
+Home Assistant automatically discovers four buttons: **Home X**, **Home Y**, **Home Z** and **Home XYZ**.
+Homing is available only when the printer is ready and no print is running or paused.
+The buttons use the same MQTT topic as the manual example below. Retained messages replayed on subscription are ignored.
 
 ```yaml
 type: entity-button

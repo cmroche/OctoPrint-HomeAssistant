@@ -15,6 +15,8 @@ from octoprint.util import RepeatedTimer
 
 SETTINGS_DEFAULTS = dict(
     publish_preview=False,
+    tool_limit=0,
+    bed_limit=0,
     unique_id=None,
     node_id=None,
     discovery_topic="homeassistant",
@@ -50,6 +52,8 @@ class HomeassistantPlugin(
         self.mqtt_publish = None
         self.mqtt_publish_with_timestamp = None
         self.mqtt_subcribe = None
+        self._temperature_topics = set()
+        self._temperature_configs = set()
         self.update_timer = None
         self.constant_timer = None
         self.psucontrol_enabled = False
@@ -901,12 +905,21 @@ class HomeassistantPlugin(
           self._logger.error("Unable to run connect command: " + str(e))
 
     def _on_home(self, topic, message, retained=None, qos=None, *args, **kwargs):
+        if (
+            retained
+            or not self._printer.is_ready()
+            or self._printer.is_printing()
+            or self._printer.is_paused()
+        ):
+            return
+
         self._logger.debug("Homing printer: " + str(message))
         if message:
             try:
                 home_payload = json.loads(message)
                 axes = set(home_payload) & set(["x", "y", "z", "e"])
-                self._printer.home(list(axes))
+                if axes:
+                    self._printer.home(sorted(axes))
             except Exception as e:
                 self._logger.error("Unable to run home command: " + str(e))
 
@@ -931,6 +944,37 @@ class HomeassistantPlugin(
         except Exception as e:
             self._logger.error("Unable to run printer commands: " + str(e))
 
+    def _temperature_limits(self):
+        profile = self._printer_profile_manager.get_current_or_default()
+        limits = {}
+        tool = self._settings.get_int(["tool_limit"])
+        bed = self._settings.get_int(["bed_limit"])
+        if tool and 0 < tool <= 350:
+            extruder = profile["extruder"]
+            count = 1 if extruder.get("sharedNozzle", False) else extruder["count"]
+            for index in range(count):
+                limits["tool" + str(index)] = tool
+        if bed and 0 < bed <= 150 and profile.get("heatedBed"):
+            limits["bed"] = bed
+        return limits
+
+    def _on_temperature(self, topic, message, retained=None, qos=None, **kwargs):
+        if retained or not self._printer.is_operational():
+            return
+
+        heater = topic.rsplit("/", 1)[-1]
+        if topic != self._generate_topic(
+            "controlTopic", "temperature/" + heater, full=True
+        ):
+            return
+        limit = self._temperature_limits().get(heater)
+        try:
+            target = float(message)
+        except (TypeError, ValueError, OverflowError):
+            return
+        if limit and 0 <= target <= limit:
+            self._printer.set_temperature(heater, int(target))
+
     def _generate_device_controls(self, subscribe=False):
 
         _discovery_topic = self._settings.get(["discovery_topic"])
@@ -944,6 +988,47 @@ class HomeassistantPlugin(
         _config_device = self._generate_device_config(
             _node_id, _node_name, _device_manufacturer, _device_model
         )
+
+        # Temperature setpoints
+        configs = set()
+        for heater, limit in self._temperature_limits().items():
+            command = self._generate_topic(
+                "controlTopic", "temperature/" + heater, full=True
+            )
+            if command not in self._temperature_topics:
+                self.mqtt_subscribe(command, self._on_temperature)
+                self._temperature_topics.add(command)
+
+            uid = _node_id + "_" + heater.upper() + "_SETPOINT"
+            config = _discovery_topic + "/number/" + uid + "/config"
+            configs.add(config)
+            name = "Bed" if heater == "bed" else "Tool " + heater[4:]
+            self._generate_sensor(
+                topic=config,
+                values={
+                    "name": name + " setpoint",
+                    "uniq_id": uid,
+                    "cmd_t": command,
+                    "stat_t": "~" + self._generate_topic("temperatureTopic", heater),
+                    "val_tpl": "{{value_json.target}}",
+                    "dev_cla": "temperature",
+                    "unit_of_meas": "°C",
+                    "min": 0,
+                    "max": limit,
+                    "step": 1,
+                    "mode": "box",
+                    "avty_mode": "all",
+                    "avty": [{
+                        "t": "~" + self._generate_topic("hassTopic", "Connected"),
+                        "pl_avail": "Connected",
+                        "pl_not_avail": "Disconnected",
+                    }],
+                    "device": _config_device,
+                },
+            )
+        for topic in self._temperature_configs - configs:
+            self.mqtt_publish(topic, "", retained=True)
+        self._temperature_configs = configs
 
         # Connect printer
         if subscribe:
@@ -985,6 +1070,37 @@ class HomeassistantPlugin(
                 "ic": "mdi:alert-octagon",
             },
         )
+
+        # Home individual axes or all three
+        if subscribe:
+            self.mqtt_subscribe(
+                self._generate_topic("controlTopic", "home", full=True), self._on_home
+            )
+
+        for axes in ("x", "y", "z", "xyz"):
+            unique_id = _node_id + "_HOME_" + axes.upper()
+            self._generate_sensor(
+                topic=_discovery_topic + "/button/" + unique_id + "/config",
+                values={
+                    "name": "Home " + axes.upper(),
+                    "uniq_id": unique_id,
+                    "cmd_t": "~" + self._generate_topic("controlTopic", "home"),
+                    "pl_prs": json.dumps(list(axes)),
+                    "avty_mode": "all",
+                    "avty": [
+                        {
+                            "t": "~" + self._generate_topic("hassTopic", "printing"),
+                            "val_tpl": (
+                                "{% set flags = value_json.state.flags %}"
+                                "{{ 'online' if flags.ready and not flags.printing "
+                                "and not flags.paused else 'offline' }}"
+                            ),
+                        },
+                    ],
+                    "device": _config_device,
+                    "ic": "mdi:axis-arrow",
+                },
+            )
 
         # Cancel print
         if subscribe:
@@ -1145,9 +1261,6 @@ class HomeassistantPlugin(
             )
             self.mqtt_subscribe(
                 self._generate_topic("controlTopic", "connect", full=True), self._on_connect_printer
-            )
-            self.mqtt_subscribe(
-                self._generate_topic("controlTopic", "home", full=True), self._on_home
             )
             self.mqtt_subscribe(
                 self._generate_topic("controlTopic", "commands", full=True),
