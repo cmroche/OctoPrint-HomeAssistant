@@ -48,7 +48,10 @@ class HomeassistantPlugin(
         self._logger = logging.getLogger(__name__)
         self.mqtt_publish = None
         self.mqtt_publish_with_timestamp = None
-        self.mqtt_subcribe = None
+        self.mqtt_subscribe = None
+        self.mqtt_unsubscribe = None
+        self._active_control_topics = {}
+        self._persistent_subscriptions = set()
         self._temperature_topics = set()
         self._temperature_configs = set()
         self.update_timer = None
@@ -928,15 +931,24 @@ class HomeassistantPlugin(
             self._printer.set_temperature(heater, int(target))
 
     def _subscribe_control_topic(self, topic, callback):
-        if not hasattr(self, "_subscribed_control_topics"):
-            self._subscribed_control_topics = {}
-        previous_topic = self._subscribed_control_topics.get(callback)
+        previous_topic = self._active_control_topics.get(callback)
         if previous_topic == topic:
             return
-        if previous_topic is not None and hasattr(self, "mqtt_unsubscribe"):
-            self.mqtt_unsubscribe(callback, previous_topic)
-        self.mqtt_subscribe(topic, callback)
-        self._subscribed_control_topics[callback] = topic
+
+        if self.mqtt_unsubscribe is not None:
+            if previous_topic is not None:
+                self.mqtt_unsubscribe(callback, previous_topic)
+            self.mqtt_subscribe(topic, callback)
+        elif (topic, callback) not in self._persistent_subscriptions:
+            # Without unsubscribe, keep one callback per topic and ignore stale commands.
+            def on_message(received_topic, *args, **kwargs):
+                if received_topic == self._active_control_topics.get(callback):
+                    return callback(received_topic, *args, **kwargs)
+
+            self.mqtt_subscribe(topic, on_message)
+            self._persistent_subscriptions.add((topic, callback))
+
+        self._active_control_topics[callback] = topic
 
     def _generate_device_controls(self, subscribe=False):
 
