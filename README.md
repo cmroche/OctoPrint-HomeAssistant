@@ -173,6 +173,13 @@ camera:
     mjpeg_url: http://octopi.local/webcam/?action=stream
 ```
 
+### Starting and restarting prints
+
+- **Start print** starts the file selected in OctoPrint when the printer is ready. To print a finished job again, make sure the file is still selected and use **Start print**.
+- **Restart print** starts a paused job from the beginning. To continue from the pause point, use the existing pause/resume switch instead.
+
+Check the selected file and clear the build plate before starting or restarting. Both buttons use the `hassControl/print_job` topic with non-retained `START` or `RESTART` payloads. The separate `hassControl/restart` topic restarts the OctoPrint server.
+
 ### Sending commands to the printer
 
 There are services enabling homing, jogging, and sending extra GCODE commands directly to the printer enabling advanced scripts, add new buttons for extended functionality.

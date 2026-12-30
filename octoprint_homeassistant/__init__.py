@@ -49,6 +49,7 @@ class HomeassistantPlugin(
     def __init__(self):
         self._logger = logging.getLogger(__name__)
         self._preview_device = None
+        self._print_job_topic = None
         self.mqtt_publish = None
         self.mqtt_publish_with_timestamp = None
         self.mqtt_subscribe = None
@@ -825,6 +826,23 @@ class HomeassistantPlugin(
         else:
             self._logger.error("Unknown message received: " + str(message))
 
+    def _on_print_job(self, topic, message, retained=None, qos=None, *args, **kwargs):
+        if retained or topic != self._print_job_topic or message not in (b"START", b"RESTART"):
+            return
+
+        printer = self._printer
+        if not printer.is_operational() or printer.is_printing():
+            return
+        if message == b"START":
+            if not printer.is_ready() or printer.is_paused():
+                return
+        elif not printer.is_paused():
+            return
+
+        job = printer.get_current_data().get("job") or {}
+        if (job.get("file") or {}).get("path"):
+            printer.start_print()
+
     def _on_cancel_print(
         self, topic, message, retained=None, qos=None, *args, **kwargs
     ):
@@ -1166,6 +1184,41 @@ class HomeassistantPlugin(
                     ],
                     "device": _config_device,
                     "ic": "mdi:axis-arrow",
+                },
+            )
+
+        # Start the selected file or restart a paused print from the beginning.
+        job_topic = self._generate_topic("controlTopic", "print_job", full=True)
+        if subscribe and job_topic != self._print_job_topic:
+            self.mqtt_subscribe(job_topic, self._on_print_job)
+            self._print_job_topic = job_topic
+
+        for command, icon, condition in (
+            ("START", "mdi:play", "flags.ready and not flags.paused"),
+            ("RESTART", "mdi:restart", "flags.paused"),
+        ):
+            unique_id = _node_id + "_" + command + "_PRINT"
+            self._generate_sensor(
+                topic=_discovery_topic + "/button/" + unique_id + "/config",
+                values={
+                    "name": command.capitalize() + " print",
+                    "uniq_id": unique_id,
+                    "cmd_t": "~" + self._generate_topic("controlTopic", "print_job"),
+                    "pl_prs": command,
+                    "avty_mode": "all",
+                    "avty": [
+                        {
+                            "t": "~" + self._generate_topic("hassTopic", "printing"),
+                            "val_tpl": (
+                                "{% set flags = value_json.state.flags %}"
+                                "{{ 'online' if value_json.job.file.path and "
+                                "flags.operational and not flags.printing and "
+                                + condition + " else 'offline' }}"
+                            ),
+                        },
+                    ],
+                    "device": _config_device,
+                    "ic": icon,
                 },
             )
 
