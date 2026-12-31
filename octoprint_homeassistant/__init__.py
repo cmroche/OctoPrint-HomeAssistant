@@ -116,28 +116,17 @@ class HomeassistantPlugin(
             "mqtt_subscribe",
             "mqtt_unsubscribe",
         )
-        if helpers:
-            if "mqtt_publish_with_timestamp" in helpers:
-                self._logger.debug("Setup publish with timestamp helper")
-                self.mqtt_publish_with_timestamp = helpers[
-                    "mqtt_publish_with_timestamp"
-                ]
+        if not helpers or "mqtt_publish" not in helpers or "mqtt_subscribe" not in helpers:
+            raise RuntimeError("OctoPrint-MQTT publish and subscribe helpers are required")
 
-            if "mqtt_publish" in helpers:
-                self._logger.debug("Setup publish helper")
-                self.mqtt_publish = helpers["mqtt_publish"]
-
-            if "mqtt_subscribe" in helpers:
-                self._logger.debug("Setup subscribe helper")
-                self.mqtt_subscribe = helpers["mqtt_subscribe"]
-                self.mqtt_subscribe(
-                    self._generate_topic("lwTopic", "", full=True),
-                    self._on_mqtt_message,
-                )
-
-            if "mqtt_unsubscribe" in helpers:
-                self._logger.debug("Setup unsubscribe helper")
-                self.mqtt_unsubscribe = helpers["mqtt_unsubscribe"]
+        self.mqtt_publish = helpers["mqtt_publish"]
+        self.mqtt_subscribe = helpers["mqtt_subscribe"]
+        self.mqtt_publish_with_timestamp = helpers.get("mqtt_publish_with_timestamp")
+        self.mqtt_unsubscribe = helpers.get("mqtt_unsubscribe")
+        self.mqtt_subscribe(
+            self._generate_topic("lwTopic", "", full=True),
+            self._on_mqtt_message,
+        )
 
         # PSUControl helpers
         psu_helpers = self._plugin_manager.get_helpers(
@@ -1523,7 +1512,7 @@ class HomeassistantPlugin(
             return False
 
         mqtt_defaults = dict(plugins=dict(mqtt=MQTT_DEFAULTS))
-        _retain = settings().get_boolean(
+        _retain = self._settings.global_get_boolean(
             ["plugins", "mqtt", "broker", "retain"], defaults=mqtt_defaults
         )
         if not _retain:
@@ -1553,7 +1542,7 @@ class HomeassistantPlugin(
 
 
 __plugin_name__ = "HomeAssistant Discovery"
-__plugin_pythoncompat__ = ">=2.7,<4"  # python 2 and 3
+__plugin_pythoncompat__ = ">=3.9"
 
 
 def __plugin_load__():

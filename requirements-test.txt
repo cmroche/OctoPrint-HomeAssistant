@@ -1,0 +1,5 @@
+# Install in a virtual environment, then run: python -m pytest --cov-fail-under=100
+OctoPrint>=2.0,<3
+psutil
+pytest>=8
+pytest-cov>=5

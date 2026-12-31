@@ -1,0 +1,16 @@
+env_list = ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+skip_missing_interpreters = false
+
+[env_run_base]
+package = "skip"
+deps = ["-r requirements-test.txt"]
+set_env = { COVERAGE_FILE = "{env_tmp_dir}/.coverage" }
+
+commands = [
+    [
+        "python", "-m", "pytest",
+        "-q",
+        "--cov-fail-under=100",
+        "-o", "cache_dir={env_tmp_dir}/pytest-cache",
+    ],
+]
