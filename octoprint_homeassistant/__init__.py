@@ -49,7 +49,6 @@ class HomeassistantPlugin(
     def __init__(self):
         self._logger = logging.getLogger(__name__)
         self._preview_device = None
-        self._print_job_topic = None
         self.mqtt_publish = None
         self.mqtt_publish_with_timestamp = None
         self.mqtt_subscribe = None
@@ -827,7 +826,11 @@ class HomeassistantPlugin(
             self._logger.error("Unknown message received: " + str(message))
 
     def _on_print_job(self, topic, message, retained=None, qos=None, *args, **kwargs):
-        if retained or topic != self._print_job_topic or message not in (b"START", b"RESTART"):
+        if (
+            retained
+            or topic != self._active_control_topics.get(self._on_print_job)
+            or message not in (b"START", b"RESTART")
+        ):
             return
 
         printer = self._printer
@@ -1188,10 +1191,9 @@ class HomeassistantPlugin(
             )
 
         # Start the selected file or restart a paused print from the beginning.
-        job_topic = self._generate_topic("controlTopic", "print_job", full=True)
-        if subscribe and job_topic != self._print_job_topic:
-            self.mqtt_subscribe(job_topic, self._on_print_job)
-            self._print_job_topic = job_topic
+        if subscribe:
+            job_topic = self._generate_topic("controlTopic", "print_job", full=True)
+            self._subscribe_control_topic(job_topic, self._on_print_job)
 
         for command, icon, condition in (
             ("START", "mdi:play", "flags.ready and not flags.paused"),
