@@ -21,7 +21,7 @@ def test_setpoint_discovery_follows_profile_changes(started, mqtt, profile):
     for heater, limit in [("tool0", 350), ("tool1", 350), ("bed", 150)]:
         config = configs[f"homeassistant/number/ABCDEF_{heater.upper()}_SETPOINT/config"]
         command = "octoPrint/hassControl/temperature/" + heater
-        mqtt.subscribe.assert_any_call(command, started._on_temperature)
+        mqtt.subscribe.assert_any_call(command, started._temperature_callbacks[heater])
         assert config["cmd_t"] == command
         assert config["stat_t"] == "~temperature/" + heater
         assert (config["min"], config["max"], config["step"]) == (0, limit, 1)
@@ -63,7 +63,7 @@ def test_reject_invalid_targets(heated, send, printer, payload):
 
 def test_recheck_heater_safety_on_each_message(heated, started, send, printer):
     send("temperature/bed", b"50", retained=True)
-    started._on_temperature("old/temperature/bed", b"50")
+    started._temperature_callbacks["bed"]("old/temperature/bed", b"50")
     printer.is_operational.return_value = False
     send("temperature/bed", b"50")
     printer.is_operational.return_value = True
@@ -71,4 +71,33 @@ def test_recheck_heater_safety_on_each_message(heated, started, send, printer):
     send("temperature/bed", b"50")
     started.on_settings_save({"bed_limit": 0})
     send("temperature/bed", b"30")
+    printer.set_temperature.assert_not_called()
+
+
+@pytest.mark.parametrize("with_unsubscribe", [True, False])
+def test_temperature_profile_change_on_mqtt_reconnect(
+    plugin, helpers, profile, mqtt, printer, with_unsubscribe
+):
+    if not with_unsubscribe:
+        del helpers["mqtt"]["mqtt_unsubscribe"]
+    plugin._settings.set(["tool_limit"], 250)
+    plugin.on_after_startup()
+    topic = "octoPrint/hassControl/temperature/tool1"
+    assert not any(c.args[0] == topic for c in mqtt.subscribe.call_args_list)
+
+    profile["extruder"]["count"] = 2
+    for _ in range(2):
+        plugin._on_mqtt_message("octoPrint/mqtt", b"connected")
+        callbacks = [c.args[1] for c in mqtt.subscribe.call_args_list if c.args[0] == topic]
+        assert len(callbacks) == 1
+
+    # Deliver one message to every matching subscription, including any duplicates.
+    for callback in callbacks:
+        callback(topic, b"215")
+    printer.set_temperature.assert_called_once_with("tool1", 215)
+
+
+def test_temperature_rejects_old_prefix_before_rediscovery(heated, settings, send, printer):
+    settings.set(["plugins", "mqtt", "publish", "controlTopic"], "new/{control}", force=True)
+    send("temperature/bed", b"50")
     printer.set_temperature.assert_not_called()

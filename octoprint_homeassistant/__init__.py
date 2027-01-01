@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from contextlib import closing
+from functools import partial
 
 import psutil
 import octoprint.plugin
@@ -55,7 +56,7 @@ class HomeassistantPlugin(
         self.mqtt_unsubscribe = None
         self._active_control_topics = {}
         self._persistent_subscriptions = set()
-        self._temperature_topics = set()
+        self._temperature_callbacks = {}
         self._temperature_configs = set()
         self.update_timer = None
         self.constant_timer = None
@@ -991,11 +992,13 @@ class HomeassistantPlugin(
             limits["bed"] = bed
         return limits
 
-    def _on_temperature(self, topic, message, retained=None, qos=None, **kwargs):
+    def _on_temperature(self, heater, topic, message, retained=None, qos=None, **kwargs):
         if retained or not self._printer.is_operational():
             return
 
-        heater = topic.rsplit("/", 1)[-1]
+        callback = self._temperature_callbacks.get(heater)
+        if topic != self._active_control_topics.get(callback):
+            return
         if topic != self._generate_topic(
             "controlTopic", "temperature/" + heater, full=True
         ):
@@ -1017,6 +1020,10 @@ class HomeassistantPlugin(
             del self._active_control_topics[callback]
             if self.mqtt_unsubscribe is not None:
                 self.mqtt_unsubscribe(callback, previous_topic)
+
+        # A disabled control has no replacement topic.
+        if topic is None:
+            return
 
         if self.mqtt_unsubscribe is not None:
             try:
@@ -1065,13 +1072,19 @@ class HomeassistantPlugin(
 
         # Temperature setpoints
         configs = set()
-        for heater, limit in self._temperature_limits().items():
+        limits = self._temperature_limits()
+        for heater, callback in self._temperature_callbacks.items():
+            if heater not in limits:
+                self._subscribe_control_topic(None, callback)
+
+        for heater, limit in limits.items():
             command = self._generate_topic(
                 "controlTopic", "temperature/" + heater, full=True
             )
-            if command not in self._temperature_topics:
-                self.mqtt_subscribe(command, self._on_temperature)
-                self._temperature_topics.add(command)
+            # Keep one stable callback per heater, even across disable/enable.
+            if heater not in self._temperature_callbacks:
+                self._temperature_callbacks[heater] = partial(self._on_temperature, heater)
+            self._subscribe_control_topic(command, self._temperature_callbacks[heater])
 
             uid = _node_id + "_" + heater.upper() + "_SETPOINT"
             config = _discovery_topic + "/number/" + uid + "/config"
