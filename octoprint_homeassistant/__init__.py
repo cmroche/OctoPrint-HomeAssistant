@@ -117,28 +117,17 @@ class HomeassistantPlugin(
             "mqtt_subscribe",
             "mqtt_unsubscribe",
         )
-        if helpers:
-            if "mqtt_publish_with_timestamp" in helpers:
-                self._logger.debug("Setup publish with timestamp helper")
-                self.mqtt_publish_with_timestamp = helpers[
-                    "mqtt_publish_with_timestamp"
-                ]
+        if not helpers or "mqtt_publish" not in helpers or "mqtt_subscribe" not in helpers:
+            raise RuntimeError("OctoPrint-MQTT publish and subscribe helpers are required")
 
-            if "mqtt_publish" in helpers:
-                self._logger.debug("Setup publish helper")
-                self.mqtt_publish = helpers["mqtt_publish"]
-
-            if "mqtt_subscribe" in helpers:
-                self._logger.debug("Setup subscribe helper")
-                self.mqtt_subscribe = helpers["mqtt_subscribe"]
-                self.mqtt_subscribe(
-                    self._generate_topic("lwTopic", "", full=True),
-                    self._on_mqtt_message,
-                )
-
-            if "mqtt_unsubscribe" in helpers:
-                self._logger.debug("Setup unsubscribe helper")
-                self.mqtt_unsubscribe = helpers["mqtt_unsubscribe"]
+        self.mqtt_publish = helpers["mqtt_publish"]
+        self.mqtt_subscribe = helpers["mqtt_subscribe"]
+        self.mqtt_publish_with_timestamp = helpers.get("mqtt_publish_with_timestamp")
+        self.mqtt_unsubscribe = helpers.get("mqtt_unsubscribe")
+        self.mqtt_subscribe(
+            self._generate_topic("lwTopic", "", full=True),
+            self._on_mqtt_message,
+        )
 
         # PSUControl helpers
         psu_helpers = self._plugin_manager.get_helpers(
@@ -823,6 +812,27 @@ class HomeassistantPlugin(
         else:
             self._logger.error("Unknown message received: " + str(message))
 
+    def _on_print_job(self, topic, message, retained=None, qos=None, *args, **kwargs):
+        if (
+            retained
+            or topic != self._active_control_topics.get(self._on_print_job)
+            or message not in (b"START", b"RESTART")
+        ):
+            return
+
+        printer = self._printer
+        if not printer.is_operational() or printer.is_printing():
+            return
+        if message == b"START":
+            if not printer.is_ready() or printer.is_paused():
+                return
+        elif not printer.is_paused():
+            return
+
+        job = printer.get_current_data().get("job") or {}
+        if (job.get("file") or {}).get("path"):
+            printer.start_print()
+
     def _on_cancel_print(
         self, topic, message, retained=None, qos=None, *args, **kwargs
     ):
@@ -1063,20 +1073,18 @@ class HomeassistantPlugin(
         # Temperature setpoints
         configs = set()
         limits = self._temperature_limits()
-        if subscribe:
-            for heater, callback in self._temperature_callbacks.items():
-                if heater not in limits:
-                    self._subscribe_control_topic(None, callback)
+        for heater, callback in self._temperature_callbacks.items():
+            if heater not in limits:
+                self._subscribe_control_topic(None, callback)
 
         for heater, limit in limits.items():
             command = self._generate_topic(
                 "controlTopic", "temperature/" + heater, full=True
             )
-            if subscribe:
-                # Keep one stable callback per heater, even across disable/enable.
-                if heater not in self._temperature_callbacks:
-                    self._temperature_callbacks[heater] = partial(self._on_temperature, heater)
-                self._subscribe_control_topic(command, self._temperature_callbacks[heater])
+            # Keep one stable callback per heater, even across disable/enable.
+            if heater not in self._temperature_callbacks:
+                self._temperature_callbacks[heater] = partial(self._on_temperature, heater)
+            self._subscribe_control_topic(command, self._temperature_callbacks[heater])
 
             uid = _node_id + "_" + heater.upper() + "_SETPOINT"
             config = _discovery_topic + "/number/" + uid + "/config"
@@ -1178,6 +1186,40 @@ class HomeassistantPlugin(
                     ],
                     "device": _config_device,
                     "ic": "mdi:axis-arrow",
+                },
+            )
+
+        # Start the selected file or restart a paused print from the beginning.
+        if subscribe:
+            job_topic = self._generate_topic("controlTopic", "print_job", full=True)
+            self._subscribe_control_topic(job_topic, self._on_print_job)
+
+        for command, icon, condition in (
+            ("START", "mdi:play", "flags.ready and not flags.paused"),
+            ("RESTART", "mdi:restart", "flags.paused"),
+        ):
+            unique_id = _node_id + "_" + command + "_PRINT"
+            self._generate_sensor(
+                topic=_discovery_topic + "/button/" + unique_id + "/config",
+                values={
+                    "name": command.capitalize() + " print",
+                    "uniq_id": unique_id,
+                    "cmd_t": "~" + self._generate_topic("controlTopic", "print_job"),
+                    "pl_prs": command,
+                    "avty_mode": "all",
+                    "avty": [
+                        {
+                            "t": "~" + self._generate_topic("hassTopic", "printing"),
+                            "val_tpl": (
+                                "{% set flags = value_json.state.flags %}"
+                                "{{ 'online' if value_json.job.file.path and "
+                                "flags.operational and not flags.printing and "
+                                + condition + " else 'offline' }}"
+                            ),
+                        },
+                    ],
+                    "device": _config_device,
+                    "ic": icon,
                 },
             )
 
@@ -1483,7 +1525,7 @@ class HomeassistantPlugin(
             return False
 
         mqtt_defaults = dict(plugins=dict(mqtt=MQTT_DEFAULTS))
-        _retain = settings().get_boolean(
+        _retain = self._settings.global_get_boolean(
             ["plugins", "mqtt", "broker", "retain"], defaults=mqtt_defaults
         )
         if not _retain:
@@ -1513,7 +1555,7 @@ class HomeassistantPlugin(
 
 
 __plugin_name__ = "HomeAssistant Discovery"
-__plugin_pythoncompat__ = ">=2.7,<4"  # python 2 and 3
+__plugin_pythoncompat__ = ">=3.9"
 
 
 def __plugin_load__():

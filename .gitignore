@@ -8,3 +8,8 @@ dist
 .DS_Store
 *.zip
 .vscode
+.venv/
+.tox/
+.pytest_cache/
+.coverage
+htmlcov/
